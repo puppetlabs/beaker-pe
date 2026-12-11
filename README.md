@@ -106,9 +106,9 @@ Prerequisites (without these steps you will almost certainly hit API rate limits
 Open a release prep PR and run the release action:
 
 1. Bump the "version" parameter in `lib/beaker-pe/version.rb` appropriately based merged pull requests since the last release.
-2. Run `./release-prep` to update `Gemfile.lock` and `CHANGELOG.md`.
+2. Run `./release-prep` to update `CHANGELOG.md`.
 3. Commit and push changes to a new branch, then open a pull request against `main` and be sure to add the "maintenance" label.
-4. After the pull request is approved and merged, then navigate to Actions --> Release Action --> run workflow --> Branch: main --> Run workflow.
+4. After the pull request is approved and merged, run the "Tag Release & Push Gem" workflow on `main`: Actions --> Tag Release & Push Gem --> Run workflow --> Branch: main --> Run workflow, or `gh workflow run "Tag Release & Push Gem" -R puppetlabs/beaker-pe`.
 
 ## Questions
 
