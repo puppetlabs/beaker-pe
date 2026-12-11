@@ -10,7 +10,7 @@ jobs:
 
     steps:
     - name: Checkout code
-      uses: actions/checkout@v4
+      uses: actions/checkout@v7
       with:
         ref: ${{ github.ref }}
         clean: true
@@ -24,7 +24,7 @@ jobs:
         echo "Found version $version from lib/beaker-pe/version.rb"
 
     - name: Get Current Version
-      uses: actions/github-script@v7
+      uses: actions/github-script@v9
       id: cv
       with:
         script: |

@@ -20,15 +20,13 @@ Gem::Specification.new do |s|
   # Testing dependencies
   s.add_development_dependency 'rspec', '~> 3.0'
   s.add_development_dependency 'rspec-its'
-  s.add_development_dependency 'fakefs', '~> 2.4', '< 2.6.0'
-  s.add_development_dependency 'rake', '~> 13.1.0'
+  s.add_development_dependency 'rake', '~> 13.4.2'
   s.add_development_dependency 'simplecov', '= 0.22.0'
   s.add_development_dependency 'pry', '~> 0.10'
 
   # Documentation dependencies
   s.add_development_dependency 'yard'
   s.add_development_dependency 'markdown'
-  s.add_development_dependency 'activesupport', '~> 7.0'
   s.add_development_dependency 'thin'
 
   # Run time dependencies
