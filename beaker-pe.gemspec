@@ -21,7 +21,7 @@ Gem::Specification.new do |s|
   s.add_development_dependency 'rspec', '~> 3.0'
   s.add_development_dependency 'rspec-its'
   s.add_development_dependency 'rake', '~> 13.4.2'
-  s.add_development_dependency 'simplecov', '= 0.22.0'
+  s.add_development_dependency 'simplecov', '= 1.3.2'
   s.add_development_dependency 'pry', '~> 0.10'
 
   # Documentation dependencies
