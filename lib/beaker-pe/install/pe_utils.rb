@@ -38,6 +38,16 @@ module Beaker
         # Version of PE in which PE is managing the agent service
         MANAGE_PUPPET_SERVICE_VERSION = '2018.1.0'
 
+        # Install types whose install method has the separate services.conf run
+        # (PE-19054) that the :pe_skip_services_conf_agent_run switch skips:
+        # simple_monolithic_install and do_install_pe_with_pe_managed_external_postgres.
+        # Keep in sync with those methods (a spec checks this).
+        SERVICES_CONF_AGENT_RUN_INSTALL_TYPES = [:simple_monolithic, :pe_managed_postgres].freeze
+        # The beaker option and env var read by skip_services_conf_agent_run_setting
+        # (the env var overrides the option).
+        SKIP_SERVICES_CONF_AGENT_RUN_OPTION = :pe_skip_services_conf_agent_run
+        SKIP_SERVICES_CONF_AGENT_RUN_ENV = 'BEAKER_PE_SKIP_SERVICES_CONF_AGENT_RUN'.freeze
+
         MEEP_DATA_DIR = '/etc/puppetlabs/enterprise'
         PE_CONF_FILE = "#{MEEP_DATA_DIR}/conf.d/pe.conf"
         NODE_CONF_PATH = "#{MEEP_DATA_DIR}/conf.d/nodes"
@@ -752,10 +762,20 @@ NOASK
         def do_install hosts, opts = {}
           # detect the kind of install we're doing
           install_type = determine_install_type(hosts, opts)
+          # Read the services.conf switch before any host work (including the
+          # checks below), and on every install type, so a typo fails even on
+          # paths where the switch has no effect. The install methods for
+          # SERVICES_CONF_AGENT_RUN_INSTALL_TYPES read it again, first thing, so
+          # direct callers get the same early check.
+          skip_services_conf_run, skip_services_conf_source = skip_services_conf_agent_run_setting
           verify_network_resources(hosts, options[:net_diag_hosts])
           verify_vm_resources(hosts)
           if opts[:use_proxy]
             config_hosts_for_proxy_access(hosts - hosts_as('proxy'))
+          end
+          if skip_services_conf_run && !SERVICES_CONF_AGENT_RUN_INSTALL_TYPES.include?(install_type)
+            logger.warn("Skipping the services.conf run was requested (#{skip_services_conf_source}), but this " \
+                        "has no effect for install type #{install_type}, which has no separate services.conf run to skip")
           end
           case install_type
           when :pe_managed_postgres
@@ -785,22 +805,28 @@ NOASK
         #   determine_install_type(hosts, {:type => :install, :pe_ver => '2017.2.0'})
         #
         # @return [Symbol]
-        #   One of :generic, :simple_monolithic, :simple_split, :pe_managed_postgres
+        #   One of :generic, :simple_monolithic, :simple_monolithic_install_with_preload,
+        #   :simple_split, :pe_managed_postgres
         #   :simple_monolithic
         #     returned when installing >=2016.4 with a monolithic master and
         #     any number of frictionless agents
+        #   :simple_monolithic_install_with_preload
+        #     returned instead of :simple_monolithic for an install (not an
+        #     upgrade) whose primary template matches -preload
         #   :simple_split
         #     returned when installing >=2016.4 with a split install and any
         #     number of frictionless agents
         #   :pe_managed_postgres
-        #     returned when installing PE with postgres being managed on a node
-        #     that is different then the database node
+        #     returned when installing or upgrading PE with postgres being managed
+        #     on a node that is different from the database node
         #   :generic
         #     returned for any other install or upgrade
         #
         # @api private
         def determine_install_type(hosts, opts)
-          # Do a generic install if this is masterless, not all the same PE version, an upgrade, or earlier than 2016.4
+          # Do a generic install if this is masterless, not all the same PE version,
+          # an upgrade without a pe_postgres node, or earlier than 2016.4 (see
+          # also the Windows MSI check below)
           return :generic if opts[:masterless]
           return :generic if hosts.map {|host| host['pe_ver']}.uniq.length > 1
           return :generic if (opts[:type] == :upgrade) && (hosts.none? {|host| host['roles'].include?('pe_postgres')})
@@ -836,6 +862,8 @@ NOASK
         #
         # @api private
         def simple_monolithic_install(master, agents, opts={})
+          # Before any host work; see do_install.
+          skip_services_conf_run, skip_services_conf_source = skip_services_conf_agent_run_setting
           step "Performing a standard monolithic install with frictionless agents"
           all_hosts = [master, *agents]
           configure_type_defaults_on([master])
@@ -866,10 +894,13 @@ NOASK
 
           install_agents_only_on(agents, opts)
 
-          # waitforlock in case install_agents_only_on triggers a puppet run on the
-          # master that is still in progress when we get here
-          step "Run puppet a second time on the primary to populate services.conf (PE-19054)" do
-            on(master, puppet_agent("-t #{waitforlock_flag(master)}".rstrip), :acceptable_exit_codes => [0,2])
+          log_services_conf_agent_run_setting(skip_services_conf_run, skip_services_conf_source)
+          unless skip_services_conf_run
+            # waitforlock in case install_agents_only_on triggers a puppet run on the
+            # master that is still in progress when we get here
+            step "Run puppet a second time on the primary to populate services.conf (PE-19054)" do
+              on(master, puppet_agent("-t #{waitforlock_flag(master)}".rstrip), :acceptable_exit_codes => [0,2])
+            end
           end
         end
 
@@ -1570,6 +1601,68 @@ NOASK
           opt.nil? ? (RUBY_PLATFORM !~ /darwin/) : !!opt
         end
 
+        # Whether to skip the extra puppet run on the primary that populates
+        # services.conf (PE-19054), and which setting decided it. This is the one
+        # place the precedence lives; see the README section
+        # "Skipping the services.conf agent run" for why and on which layouts.
+        # Precedence, highest first:
+        #   BEAKER_PE_SKIP_SERVICES_CONF_AGENT_RUN env var >
+        #   :pe_skip_services_conf_agent_run, read from the global beaker options
+        #   as pe_run_in_parallel? does, not the per-call opts hash > default (false)
+        # Blank values count as unset; true/false options are used as is; other
+        # values are parsed strictly by parse_skip_services_conf_flag.
+        # @api private
+        # @return [Array(Boolean, String), Array(false, nil)] whether to skip, and a
+        #   description of the setting that decided it ([false, nil] when nothing is set)
+        # @raise [ArgumentError] if a value is not recognized
+        def skip_services_conf_agent_run_setting
+          env = ENV[SKIP_SERVICES_CONF_AGENT_RUN_ENV]
+          unless env.nil? || env.strip.empty?
+            return [parse_skip_services_conf_flag(env, SKIP_SERVICES_CONF_AGENT_RUN_ENV),
+                    "#{SKIP_SERVICES_CONF_AGENT_RUN_ENV} is set (#{env.strip.inspect})"]
+          end
+          option = options[SKIP_SERVICES_CONF_AGENT_RUN_OPTION]
+          return [false, nil] if option.nil? || option.to_s.strip.empty?
+          source = "the #{SKIP_SERVICES_CONF_AGENT_RUN_OPTION.inspect} option is set (#{option.inspect})"
+          return [option, source] if [true, false].include?(option)
+          [parse_skip_services_conf_flag(option, "#{SKIP_SERVICES_CONF_AGENT_RUN_OPTION.inspect} option"), source]
+        end
+
+        # Parses a services.conf skip value into a Boolean. Ignores case and
+        # surrounding whitespace: 1/true/yes/on mean skip,
+        # 0/false/no/off keep the run, and anything else raises, so a typo can't
+        # silently bring back the run the switch exists to remove.
+        # @api private
+        # @param value [Object] a non-blank value to parse (compared as a string)
+        # @param source [String] where the value came from, for the error message
+        # @return [Boolean]
+        # @raise [ArgumentError] if the value is not recognized
+        def parse_skip_services_conf_flag(value, source)
+          normalized = value.to_s.strip.downcase
+          return true if %w[1 true yes on].include?(normalized)
+          return false if %w[0 false no off].include?(normalized)
+          raise ArgumentError, "#{source} = #{value.inspect} is not recognized; use 1/true/yes/on or 0/false/no/off"
+        end
+
+        # Logs what an explicit services.conf setting decided and which setting
+        # decided it: a skip (with what to suspect if later steps fail), or a kept
+        # run, so an env var that overrides the option is visible. Logs nothing
+        # when no setting is given.
+        # @api private
+        # @param skip [Boolean] whether the run is skipped
+        # @param source [String, nil] the setting that decided it, from
+        #   skip_services_conf_agent_run_setting (non-nil when skip is true)
+        # @return [void]
+        def log_services_conf_agent_run_setting(skip, source)
+          if skip
+            logger.notify("Skipping the services.conf puppet run on the primary (PE-19054) because #{source}. " \
+                          "On PE without PE-49346, services.conf may be incomplete; suspect this if later " \
+                          "steps fail looking up PE services.")
+          elsif source
+            logger.notify("Keeping the services.conf puppet run on the primary (PE-19054) because #{source}.")
+          end
+        end
+
         # Runs puppet on all nodes, unless they have the roles: master,database,console/dashboard
         # @param [Array<Host>] hosts The sorted hosts to install or upgrade PE on
         def run_puppet_on_non_infrastructure_nodes(all_hosts)
@@ -2173,6 +2266,8 @@ EOM
 
         #Installs PE with a PE managed external postgres
         def do_install_pe_with_pe_managed_external_postgres(hosts, opts)
+          # Before any host work; see do_install.
+          skip_services_conf_run, skip_services_conf_source = skip_services_conf_agent_run_setting
           pe_infrastructure = select_hosts({:roles => ['master', 'dashboard', 'database', 'pe_postgres']}, hosts)
           non_infrastructure = hosts.reject{|host| pe_infrastructure.include? host}
 
@@ -2243,10 +2338,13 @@ EOM
             end
 
           end
-          # waitforlock in case install_agents_only_on triggers a puppet run on the
-          # master that is still in progress when we get here
-          step "Run puppet a second time on the primary to populate services.conf (PE-19054)" do
-            on master, ["puppet agent -t", waitforlock_flag(master)].reject(&:empty?).join(' '), :acceptable_exit_codes => [0,2]
+          log_services_conf_agent_run_setting(skip_services_conf_run, skip_services_conf_source)
+          unless skip_services_conf_run
+            # waitforlock in case install_agents_only_on triggers a puppet run on the
+            # master that is still in progress when we get here
+            step "Run puppet a second time on the primary to populate services.conf (PE-19054)" do
+              on master, ["puppet agent -t", waitforlock_flag(master)].reject(&:empty?).join(' '), :acceptable_exit_codes => [0,2]
+            end
           end
         end
 

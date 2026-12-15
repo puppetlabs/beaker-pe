@@ -25,14 +25,16 @@ class ClassMixedWithDSLInstallUtils
 end
 
 describe ClassMixedWithDSLInstallUtils do
-  # Neutralize BEAKER_PE_RUN_IN_PARALLEL and pin RUBY_PLATFORM to a non-macOS value
-  # for every example in this file, so that pre-existing specs asserting the default
-  # (:run_in_parallel => true) are not affected by whatever a developer happens to
+  # Neutralize BEAKER_PE_RUN_IN_PARALLEL and BEAKER_PE_SKIP_SERVICES_CONF_AGENT_RUN
+  # and pin RUBY_PLATFORM to a non-macOS value for every example in this file, so
+  # that pre-existing specs asserting the defaults (:run_in_parallel => true and the
+  # services.conf run) are not affected by whatever a developer happens to
   # have exported in their shell or by running the suite on a Mac (where the default
   # is serial). Examples that exercise the macOS default stub RUBY_PLATFORM to darwin.
   before do
     allow(ENV).to receive(:[]).and_call_original
     allow(ENV).to receive(:[]).with('BEAKER_PE_RUN_IN_PARALLEL').and_return(nil)
+    allow(ENV).to receive(:[]).with('BEAKER_PE_SKIP_SERVICES_CONF_AGENT_RUN').and_return(nil)
     stub_const('RUBY_PLATFORM', 'x86_64-linux')
   end
 
@@ -766,6 +768,122 @@ describe ClassMixedWithDSLInstallUtils do
       it 'falls through to the default when the env var is empty' do
         allow(ENV).to receive(:[]).with('BEAKER_PE_RUN_IN_PARALLEL').and_return('')
         expect(subject.send(:pe_run_in_parallel?)).to eq(true)
+      end
+    end
+  end
+
+  describe '#skip_services_conf_agent_run_setting' do
+    def skip_setting
+      subject.send(:skip_services_conf_agent_run_setting).first
+    end
+
+    it 'names the env var and its value as the source' do
+      allow(ENV).to receive(:[]).with('BEAKER_PE_SKIP_SERVICES_CONF_AGENT_RUN').and_return(' yes ')
+      expect(subject.send(:skip_services_conf_agent_run_setting)).to eq([true, 'BEAKER_PE_SKIP_SERVICES_CONF_AGENT_RUN is set ("yes")'])
+    end
+
+    it 'names the option and its value as the source' do
+      subject.options[:pe_skip_services_conf_agent_run] = 'on'
+      expect(subject.send(:skip_services_conf_agent_run_setting)).to eq([true, 'the :pe_skip_services_conf_agent_run option is set ("on")'])
+    end
+
+    # The file-level before block leaves the env var unset unless an example sets it.
+    it 'defaults to false, with no source, when nothing is set' do
+      expect(subject.send(:skip_services_conf_agent_run_setting)).to eq([false, nil])
+    end
+
+    context 'with the :pe_skip_services_conf_agent_run option' do
+      it 'returns true when the option is true' do
+        subject.options[:pe_skip_services_conf_agent_run] = true
+        expect(skip_setting).to eq(true)
+      end
+
+      it 'returns false when the option is false' do
+        subject.options[:pe_skip_services_conf_agent_run] = false
+        expect(skip_setting).to eq(false)
+      end
+
+      { 'true' => true, ' Yes ' => true, 'false' => false, '0' => false }.each do |value, expected|
+        it "parses the string #{value.inspect} like the env var (#{expected})" do
+          subject.options[:pe_skip_services_conf_agent_run] = value
+          expect(skip_setting).to eq(expected)
+        end
+      end
+
+      it 'shows a non-string value as given when it is not recognized' do
+        subject.options[:pe_skip_services_conf_agent_run] = :ture
+        expect { skip_setting }.to raise_error(ArgumentError, /option = :ture is not recognized/)
+      end
+
+      { 1 => true, 0 => false, :yes => true }.each do |value, expected|
+        it "parses the non-string value #{value.inspect} like a string (#{expected})" do
+          subject.options[:pe_skip_services_conf_agent_run] = value
+          expect(skip_setting).to eq(expected)
+        end
+      end
+
+      it 'treats an empty string as unset' do
+        subject.options[:pe_skip_services_conf_agent_run] = ' '
+        expect(skip_setting).to eq(false)
+      end
+
+      it 'raises on an unrecognized string' do
+        subject.options[:pe_skip_services_conf_agent_run] = 'bogus'
+        expect { skip_setting }.to raise_error(ArgumentError, /:pe_skip_services_conf_agent_run option = "bogus" is not recognized/)
+      end
+    end
+
+    context 'with the BEAKER_PE_SKIP_SERVICES_CONF_AGENT_RUN env var' do
+      %w[1 true yes on TRUE Yes].each do |truthy|
+        it "returns true for #{truthy.inspect}" do
+          allow(ENV).to receive(:[]).with('BEAKER_PE_SKIP_SERVICES_CONF_AGENT_RUN').and_return(truthy)
+          expect(skip_setting).to eq(true)
+        end
+      end
+
+      %w[0 false no off].each do |falsey|
+        it "returns false for #{falsey.inspect}, overriding a true option" do
+          subject.options[:pe_skip_services_conf_agent_run] = true
+          allow(ENV).to receive(:[]).with('BEAKER_PE_SKIP_SERVICES_CONF_AGENT_RUN').and_return(falsey)
+          expect(skip_setting).to eq(false)
+        end
+      end
+
+      it 'overrides the option (env true beats option false)' do
+        subject.options[:pe_skip_services_conf_agent_run] = false
+        allow(ENV).to receive(:[]).with('BEAKER_PE_SKIP_SERVICES_CONF_AGENT_RUN').and_return('1')
+        expect(skip_setting).to eq(true)
+      end
+
+      it 'does not validate the option when the env var decides' do
+        subject.options[:pe_skip_services_conf_agent_run] = 'bogus'
+        allow(ENV).to receive(:[]).with('BEAKER_PE_SKIP_SERVICES_CONF_AGENT_RUN').and_return('0')
+        expect(skip_setting).to eq(false)
+      end
+
+      it 'falls through to the option when the env var is empty' do
+        subject.options[:pe_skip_services_conf_agent_run] = true
+        allow(ENV).to receive(:[]).with('BEAKER_PE_SKIP_SERVICES_CONF_AGENT_RUN').and_return('')
+        expect(skip_setting).to eq(true)
+      end
+
+      it 'ignores surrounding whitespace' do
+        allow(ENV).to receive(:[]).with('BEAKER_PE_SKIP_SERVICES_CONF_AGENT_RUN').and_return(" 1\n")
+        expect(skip_setting).to eq(true)
+      end
+
+      it 'falls through to the option when the env var is only whitespace' do
+        subject.options[:pe_skip_services_conf_agent_run] = true
+        allow(ENV).to receive(:[]).with('BEAKER_PE_SKIP_SERVICES_CONF_AGENT_RUN').and_return("  ")
+        expect(skip_setting).to eq(true)
+      end
+
+      %w[ture enable].each do |value|
+        it "raises on the unrecognized value #{value.inspect} instead of silently keeping the run" do
+          subject.options[:pe_skip_services_conf_agent_run] = true
+          allow(ENV).to receive(:[]).with('BEAKER_PE_SKIP_SERVICES_CONF_AGENT_RUN').and_return(value)
+          expect { skip_setting }.to raise_error(ArgumentError, /BEAKER_PE_SKIP_SERVICES_CONF_AGENT_RUN = #{value.inspect} is not recognized; use 1\/true\/yes\/on or 0\/false\/no\/off/)
+        end
       end
     end
   end
@@ -1594,6 +1712,90 @@ describe ClassMixedWithDSLInstallUtils do
       expect{ subject.do_install_pe_with_pe_managed_external_postgres([mono_master, pe_postgres, agent], {}) }.not_to raise_error
     end
 
+    context 'puppet runs on the master after install' do
+      before :each do
+        allow(subject).to receive(:fetch_pe).with([mono_master, pe_postgres], {}).and_return(true)
+        allow(subject).to receive(:master).and_return(mono_master)
+        allow(subject).to receive(:database).and_return(mono_master)
+        allow(subject).to receive(:dashboard).and_return(mono_master)
+        allow(subject).to receive(:pe_postgres).and_return(pe_postgres)
+        allow(subject).to receive(:original_pe_ver).and_return('2017.2')
+        allow(subject).to receive(:prepare_host_installer_options)
+        allow(subject).to receive(:setup_pe_conf)
+        allow(subject).to receive(:execute_installer_cmd)
+        allow(subject).to receive(:stop_agent_on).and_return(true)
+        allow(subject).to receive(:on).with(pe_postgres, "puppet agent -t", :acceptable_exit_codes => [0, 2])
+        allow(subject).to receive(:install_agents_only_on).with([agent], {})
+        allow(subject).to receive(:run_puppet_on_non_infrastructure_nodes).with([agent])
+        allow(subject).to receive(:step).and_call_original
+      end
+
+      it 'runs puppet three times on the master by default, including the services.conf run' do
+        expect(subject).to receive(:on).with(mono_master, "puppet agent -t", :acceptable_exit_codes => [0, 2]).exactly(3).times
+        # The services.conf run must come after the agents are installed and run
+        expect(subject).to receive(:install_agents_only_on).with([agent], {}).ordered
+        expect(subject).to receive(:run_puppet_on_non_infrastructure_nodes).with([agent]).ordered
+        expect(subject).to receive(:step).with(/populate services\.conf/).ordered.and_call_original
+        allow(subject.logger).to receive(:notify)
+        expect(subject.logger).not_to receive(:notify).with(/(Skipping|Keeping) the services\.conf/)
+        subject.do_install_pe_with_pe_managed_external_postgres([mono_master, pe_postgres, agent], {})
+      end
+
+      it 'logs which setting kept the services.conf run when the env var overrides the option' do
+        subject.options[:pe_skip_services_conf_agent_run] = true
+        allow(ENV).to receive(:[]).with('BEAKER_PE_SKIP_SERVICES_CONF_AGENT_RUN').and_return('0')
+        expect(subject).to receive(:on).with(mono_master, "puppet agent -t", :acceptable_exit_codes => [0, 2]).exactly(3).times
+        expect(subject).to receive(:step).with(/populate services\.conf/).and_call_original
+        allow(subject.logger).to receive(:notify)
+        expect(subject.logger).to receive(:notify).with(/\AKeeping the services\.conf puppet run on the primary \(PE-19054\) because BEAKER_PE_SKIP_SERVICES_CONF_AGENT_RUN is set \("0"\)\.\z/).once
+        subject.do_install_pe_with_pe_managed_external_postgres([mono_master, pe_postgres, agent], {})
+      end
+
+      it 'skips only the services.conf run when BEAKER_PE_SKIP_SERVICES_CONF_AGENT_RUN is set' do
+        allow(ENV).to receive(:[]).with('BEAKER_PE_SKIP_SERVICES_CONF_AGENT_RUN').and_return('true')
+        expect(subject).to receive(:on).with(mono_master, "puppet agent -t", :acceptable_exit_codes => [0, 2]).twice
+        expect(subject).to receive(:run_puppet_on_non_infrastructure_nodes).with([agent])
+        expect(subject).to receive(:step).with(/setup mcollective and pxp-agent/).and_call_original
+        expect(subject).not_to receive(:step).with(/populate services\.conf/)
+        allow(subject.logger).to receive(:notify)
+        expect(subject.logger).to receive(:notify).with(/Skipping the services\.conf puppet run on the primary \(PE-19054\) because BEAKER_PE_SKIP_SERVICES_CONF_AGENT_RUN is set \("true"\)\. On PE without PE-49346, services\.conf may be incomplete/).once
+        subject.do_install_pe_with_pe_managed_external_postgres([mono_master, pe_postgres, agent], {})
+      end
+
+      it 'rejects an unrecognized value before any host work when called directly' do
+        allow(ENV).to receive(:[]).with('BEAKER_PE_SKIP_SERVICES_CONF_AGENT_RUN').and_return('ture')
+        expect(subject).not_to receive(:prepare_hosts)
+        expect(subject).not_to receive(:execute_installer_cmd)
+        expect { subject.do_install_pe_with_pe_managed_external_postgres([mono_master, pe_postgres, agent], {}) }.to raise_error(ArgumentError, /BEAKER_PE_SKIP_SERVICES_CONF_AGENT_RUN = "ture" is not recognized/)
+      end
+
+      context 'on an upgrade with no agents' do
+        before :each do
+          allow(subject).to receive(:original_pe_ver).and_return('2016.4')
+          # Only an install writes pe.conf; this proves the upgrade path ran.
+          expect(subject).not_to receive(:setup_pe_conf)
+        end
+
+        it 'runs puppet twice on the master by default, including the services.conf run' do
+          expect(subject).to receive(:on).with(mono_master, "puppet agent -t", :acceptable_exit_codes => [0, 2]).twice
+          expect(subject).to receive(:step).with(/populate services\.conf/).and_call_original
+          expect(subject).not_to receive(:install_agents_only_on)
+          allow(subject.logger).to receive(:notify)
+          expect(subject.logger).not_to receive(:notify).with(/Skipping the services\.conf/)
+          subject.do_install_pe_with_pe_managed_external_postgres([mono_master, pe_postgres], {})
+        end
+
+        it 'skips the services.conf run when :pe_skip_services_conf_agent_run is set' do
+          subject.options[:pe_skip_services_conf_agent_run] = true
+          expect(subject).to receive(:on).with(mono_master, "puppet agent -t", :acceptable_exit_codes => [0, 2]).once
+          expect(subject).not_to receive(:step).with(/populate services\.conf/)
+          allow(subject.logger).to receive(:notify)
+          expect(subject.logger).to receive(:notify).with(/Skipping the services\.conf puppet run on the primary \(PE-19054\)/).once
+          subject.do_install_pe_with_pe_managed_external_postgres([mono_master, pe_postgres], {})
+        end
+      end
+    end
+
     it 'will rescue out of the error and complete the installation' do
       allow(subject).to receive(:fetch_pe).with([mono_master, pe_postgres], {}).and_return(true)
       allow(subject).to receive(:master).and_return(mono_master)
@@ -1893,6 +2095,110 @@ describe ClassMixedWithDSLInstallUtils do
       allow(subject).to receive(:determine_install_type).and_return(:simple_monolithic_install_with_preload)
 
       subject.do_install([])
+    end
+
+    context 'when the services.conf run is to be skipped' do
+      # The method that do_install dispatches each listed install type to.
+      let(:method_for_type) do
+        {
+          :simple_monolithic => 'simple_monolithic_install',
+          :pe_managed_postgres => 'do_install_pe_with_pe_managed_external_postgres',
+        }
+      end
+
+      {
+        :generic => :generic_install,
+        :simple_split => :generic_install,
+        :simple_monolithic_install_with_preload => :simple_monolithic_install_with_preload,
+      }.each do |type, install_method|
+        it "warns that the switch has no effect for a #{type} install, and still installs" do
+          subject.options[:pe_skip_services_conf_agent_run] = true
+          allow(subject).to receive(:determine_install_type).and_return(type)
+          expect(subject).to receive(install_method)
+          allow(subject.logger).to receive(:warn)
+          expect(subject.logger).to receive(:warn).with(/has no effect for install type #{type}/).once
+          subject.do_install([])
+        end
+      end
+
+      it 'lists exactly the install types whose methods have the services.conf run' do
+        # Find which methods in pe_utils.rb contain the services.conf step, so
+        # adding or removing that step elsewhere fails here until
+        # SERVICES_CONF_AGENT_RUN_INSTALL_TYPES and method_for_type are both
+        # updated. The "does not warn" examples check do_install's dispatch
+        # matches method_for_type.
+        source = File.read(File.expand_path('../../../lib/beaker-pe/install/pe_utils.rb', __dir__))
+        current_method = nil
+        methods_with_run = []
+        source.each_line do |line|
+          next if line =~ /^\s*#/
+          current_method = Regexp.last_match(1) if line =~ /^\s*def (?:self\.)?([\w?!]+)/
+          methods_with_run << current_method if line =~ /\bstep\b.*services\.conf.*PE-19054/
+        end
+        types = Beaker::DSL::InstallUtils::PEUtils::SERVICES_CONF_AGENT_RUN_INSTALL_TYPES
+        expect(methods_with_run).not_to be_empty, 'the scan found no services.conf step; update its regex if the step text changed'
+        # One step per method; a second copy in a listed method would go unnoticed otherwise.
+        expect(methods_with_run.size).to eq(methods_with_run.uniq.size)
+        expect(methods_with_run.uniq).to contain_exactly(*types.map { |type| method_for_type.fetch(type) })
+      end
+
+      Beaker::DSL::InstallUtils::PEUtils::SERVICES_CONF_AGENT_RUN_INSTALL_TYPES.each do |type|
+        it "does not warn for a #{type} install, which do_install dispatches to its method" do
+          subject.options[:pe_skip_services_conf_agent_run] = true
+          allow(subject).to receive(:determine_install_type).and_return(type)
+          allow(subject).to receive(:simple_monolithic_install)
+          allow(subject).to receive(:do_install_pe_with_pe_managed_external_postgres)
+          expect(subject).to receive(method_for_type.fetch(type).to_sym)
+          allow(subject.logger).to receive(:warn)
+          expect(subject.logger).not_to receive(:warn).with(/has no effect/)
+          subject.do_install([])
+        end
+      end
+
+      it 'rejects an unrecognized value before starting the install' do
+        allow(ENV).to receive(:[]).with('BEAKER_PE_SKIP_SERVICES_CONF_AGENT_RUN').and_return('ture')
+        allow(subject).to receive(:determine_install_type).and_return(:simple_monolithic)
+        expect(subject).not_to receive(:verify_network_resources)
+        expect(subject).not_to receive(:simple_monolithic_install)
+        expect { subject.do_install([]) }.to raise_error(ArgumentError, /BEAKER_PE_SKIP_SERVICES_CONF_AGENT_RUN = "ture" is not recognized/)
+      end
+
+      it 'does not warn when the switch is off' do
+        allow(subject).to receive(:determine_install_type).and_return(:generic)
+        allow(subject).to receive(:generic_install)
+        allow(subject.logger).to receive(:warn)
+        expect(subject.logger).not_to receive(:warn).with(/has no effect/)
+        subject.do_install([])
+      end
+
+      it 'logs nothing about the run when the switch is set to keep it on a path without the run' do
+        subject.options[:pe_skip_services_conf_agent_run] = false
+        allow(subject).to receive(:determine_install_type).and_return(:generic)
+        allow(subject).to receive(:generic_install)
+        allow(subject.logger).to receive(:warn)
+        allow(subject.logger).to receive(:notify)
+        expect(subject.logger).not_to receive(:warn).with(/services\.conf/)
+        expect(subject.logger).not_to receive(:notify).with(/services\.conf/)
+        subject.do_install([])
+      end
+
+      it 'names the env var and its value when the env var is set' do
+        allow(ENV).to receive(:[]).with('BEAKER_PE_SKIP_SERVICES_CONF_AGENT_RUN').and_return('yes')
+        allow(subject).to receive(:determine_install_type).and_return(:generic)
+        allow(subject).to receive(:generic_install)
+        allow(subject.logger).to receive(:warn)
+        expect(subject.logger).to receive(:warn).with(/\ASkipping the services\.conf run was requested \(BEAKER_PE_SKIP_SERVICES_CONF_AGENT_RUN is set \("yes"\)\), but this has no effect for install type generic, which has no separate services\.conf run to skip\z/).once
+        subject.do_install([])
+      end
+
+      it 'names the option and its value when the option is set' do
+        subject.options[:pe_skip_services_conf_agent_run] = true
+        allow(subject).to receive(:determine_install_type).and_return(:simple_split)
+        allow(subject).to receive(:generic_install)
+        allow(subject.logger).to receive(:warn)
+        expect(subject.logger).to receive(:warn).with(/\ASkipping the services\.conf run was requested \(the :pe_skip_services_conf_agent_run option is set \(true\)\), but this has no effect for install type simple_split, which has no separate services\.conf run to skip\z/).once
+        subject.do_install([])
+      end
     end
 
     context "install rpm file in sles host" do
@@ -2353,6 +2659,50 @@ NOASK
     it "calls prepare_hosts on all hosts instead of just master" do
       expect(subject).to receive(:prepare_hosts).with([monolithic] + [el_agent, el_agent, el_agent], {})
       subject.simple_monolithic_install(monolithic, [el_agent, el_agent, el_agent])
+    end
+
+    context 'puppet runs on the master after install' do
+      before :each do
+        allow(subject).to receive(:puppet_agent) { |arg| "puppet agent #{arg.strip}" }
+        allow(subject).to receive(:step).and_call_original
+      end
+
+      it 'runs puppet twice on the master by default, including the services.conf run' do
+        expect(subject).to receive(:on).with(monolithic, 'puppet agent -t', :acceptable_exit_codes => [0, 2]).twice
+        expect(subject).to receive(:install_agents_only_on).with([el_agent], {}).ordered
+        expect(subject).to receive(:step).with(/populate services\.conf/).ordered.and_call_original
+        allow(subject.logger).to receive(:notify)
+        expect(subject.logger).not_to receive(:notify).with(/(Skipping|Keeping) the services\.conf/)
+        subject.simple_monolithic_install(monolithic, [el_agent])
+      end
+
+      it 'logs which setting kept the services.conf run when the option is false' do
+        subject.options[:pe_skip_services_conf_agent_run] = false
+        expect(subject).to receive(:on).with(monolithic, 'puppet agent -t', :acceptable_exit_codes => [0, 2]).twice
+        expect(subject).to receive(:step).with(/populate services\.conf/).and_call_original
+        allow(subject.logger).to receive(:notify)
+        expect(subject.logger).to receive(:notify).with(/\AKeeping the services\.conf puppet run on the primary \(PE-19054\) because the :pe_skip_services_conf_agent_run option is set \(false\)\.\z/).once
+        subject.simple_monolithic_install(monolithic, [el_agent])
+      end
+
+      it 'rejects an unrecognized value before any host work when called directly' do
+        subject.options[:pe_skip_services_conf_agent_run] = 'ture'
+        expect(subject).not_to receive(:configure_type_defaults_on)
+        expect(subject).not_to receive(:prepare_hosts)
+        expect(subject).not_to receive(:on)
+        expect { subject.simple_monolithic_install(monolithic, [el_agent]) }.to raise_error(ArgumentError, /:pe_skip_services_conf_agent_run option = "ture" is not recognized/)
+      end
+
+      it 'skips only the services.conf run when pe_skip_services_conf_agent_run is set' do
+        subject.options[:pe_skip_services_conf_agent_run] = true
+        expect(subject).to receive(:on).with(monolithic, 'puppet agent -t', :acceptable_exit_codes => [0, 2]).once
+        expect(subject).to receive(:install_agents_only_on).with([el_agent], {})
+        expect(subject).to receive(:step).with(/setup mcollective and pxp-agent/).and_call_original
+        expect(subject).not_to receive(:step).with(/populate services\.conf/)
+        allow(subject.logger).to receive(:notify)
+        expect(subject.logger).to receive(:notify).with(/Skipping the services\.conf puppet run on the primary \(PE-19054\) because the :pe_skip_services_conf_agent_run option is set/).once
+        subject.simple_monolithic_install(monolithic, [el_agent])
+      end
     end
   end
 
