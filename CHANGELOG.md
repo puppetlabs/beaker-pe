@@ -1,5 +1,18 @@
 # Changelog
 
+## [3.8.0](https://github.com/puppetlabs/beaker-pe/tree/3.8.0) (2026-12-17)
+
+[Full Changelog](https://github.com/puppetlabs/beaker-pe/compare/3.7.0...3.8.0)
+
+**Implemented enhancements:**
+
+- \(PE-49454\) Add an option to skip the services.conf agent run [\#327](https://github.com/puppetlabs/beaker-pe/pull/327) ([jonathannewman](https://github.com/jonathannewman))
+- \(PE-47301\) Log when the initial pe-postgres master install failure is expected [\#323](https://github.com/puppetlabs/beaker-pe/pull/323) ([smahajan0228](https://github.com/smahajan0228))
+
+**Merged pull requests:**
+
+- Bump actions/setup-java from 5 to 6 [\#325](https://github.com/puppetlabs/beaker-pe/pull/325) ([dependabot[bot]](https://github.com/apps/dependabot))
+
 ## [3.7.0](https://github.com/puppetlabs/beaker-pe/tree/3.7.0) (2026-11-13)
 
 [Full Changelog](https://github.com/puppetlabs/beaker-pe/compare/3.6.10...3.7.0)
