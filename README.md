@@ -52,6 +52,60 @@ Precedence, highest first: the `BEAKER_PE_RUN_IN_PARALLEL` env var, then the
 elsewhere). For the env var, `1`, `true`, or `yes` force parallel; `0`, `false`, or
 `no` force serial.
 
+### Skipping the services.conf agent run (`pe_skip_services_conf_agent_run`)
+
+After installing or upgrading PE, beaker-pe runs an extra `puppet agent -t` on the
+primary to populate services.conf (PE-19054). It does this on two install paths:
+
+- fresh installs (PE 2016.4 or later) of a monolithic primary whose other hosts
+  are all frictionless agents, not from a `-preload` image;
+- installs and upgrades with a `pe_postgres` node (beaker-pe's PE-managed
+  external PostgreSQL path), with the primary roles on one host or split across
+  hosts.
+
+All other installs and upgrades use paths with no such separate run; upgrades
+without a `pe_postgres` node always use the generic path. The switch has no
+effect there: the generic path (which split installs without a `pe_postgres`
+node also use) already runs puppet twice on each installed host unless
+masterless, and the preload path has no post-install run of its own on the
+primary. When installing through `install_pe_on`/`upgrade_pe_on`, beaker-pe
+logs a warning if the switch is set to skip the run on one of those other paths.
+
+PE versions that include PE-49346 build services.conf during `puppet
+infrastructure configure`, so on those versions the run isn't needed, and running
+it would hide any regression where configure leaves services.conf incomplete. On
+older PE, skipping it can leave services.conf incomplete.
+
+Skipping it still leaves one post-install agent run on the primary ("Run puppet
+to setup mcollective and pxp-agent" on a monolithic install, "First puppet run
+on infrastructure + postgres node" on a `pe_postgres` layout), and other steps
+can add more: installing agents can run puppet there (to add a `pe_repo`
+platform class for an agent on another platform, or, on PE older than 2023.8.1
+with any Debian, Ubuntu or SLES host, to refresh the `pe_repo` GPG key), and a
+`pe_postgres` layout with any other hosts runs puppet on the primary to set up
+mcollective/pxp-agent. Those extra runs can still fill in services.conf. For the
+strictest check, use a layout that adds none: a monolithic install with no
+agents (or, on PE 2023.8.1 or later, only agents on the primary's packaging
+platform), or a `pe_postgres` layout with only the infrastructure hosts.
+
+To set it:
+
+- Option: set `pe_skip_services_conf_agent_run: true` in your global beaker
+  options (the per-call `opts` passed to `install_pe_on`/`upgrade_pe_on` are
+  not read).
+- Env var: `export BEAKER_PE_SKIP_SERVICES_CONF_AGENT_RUN=1` before running beaker.
+
+Precedence, highest first: the env var, then the option, then the default
+(`false`: the run still happens). A blank env var, or a blank option, counts as
+unset. An option of `true` or `false` is used as is. Other values (the env var,
+or an option given as a string, number or symbol) ignore case and surrounding
+whitespace: `1`, `true`, `yes`, or `on` skip the run; `0`, `false`, `no`, or
+`off` keep it. Any other value raises an error before any host work, so a typo
+can't silently bring the run back. On the two paths that have the run, whenever
+a setting is given, beaker-pe logs whether the run was skipped or kept and which
+setting decided it, so an env var overriding the option is visible in the log.
+On other paths only a skip setting is logged (as the warning above).
+
 ## Upgrading from 0.y to 1.y?
 
 If you've used beaker-pe previously (during the 0.y versions), you'll
